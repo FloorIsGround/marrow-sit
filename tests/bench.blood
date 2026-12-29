@@ -1,0 +1,64 @@
+namespace marrow_sit
+
+// Compare quiet ticks with the same simulated players online. The reference
+// enumerates all players and checks their vehicle field to find riders.
+priv fn quiet_server(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    for id in 1u32..33u32 {
+        let _ = marrow.sim_add_player(s, id, 0i32, origin())
+        marrow.sim_set_player_vitals(s, id, .Some(awake()))
+    }
+}
+
+priv fn scan_riders() -> u32 needs { marrow.WorldRead } {
+    let players: [u32; 32] = [0u32; 32]
+    let n: u32 = marrow.WorldRead.player_list(mut players)
+    let count: u32 = 0u32
+    for i in 0u32..n {
+        if marrow.WorldRead.player_vitals(players[i]) is .Some(v) {
+            if v.vehicle.bits != 0u64 { count += 1u32 }
+        }
+    }
+    count
+}
+
+pub fn bench_idle_scan_32(mut b: std.perf.Bencher) -> u64 {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    quiet_server(s)
+    let acc: u64 = 0u64
+    provide { marrow.SimHost(s) } {
+        while b.step() {
+            acc = acc.wrapping_add(scan_riders().to_u64())
+        }
+    }
+    acc
+}
+
+pub fn bench_idle_hook_32(mut b: std.perf.Bencher) -> u64 {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    quiet_server(s)
+    let acc: u64 = 0u64
+    provide { marrow.SimHost(s) } {
+        while b.step() {
+            acc = acc.wrapping_add(on_server_tick().to_u64())
+        }
+    }
+    acc
+}
+
+pub fn bench_occupied_hook_1(mut b: std.perf.Bencher) -> u64 {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    let acc: u64 = 0u64
+    provide { marrow.SimHost(s) } {
+        assert on_block_interact()
+        assert on_server_tick() == 1u32
+        while b.step() {
+            acc = acc.wrapping_add(on_server_tick().to_u64())
+        }
+        on_player_leave()
+    }
+    acc
+}

@@ -1,0 +1,20 @@
+namespace marrow_sit
+
+priv const ANCHOR_ID: str = "marrow_sit:anchor"
+priv const SIZE: f32 = 0.015625f32
+
+/// A vehicle without a model, health bar, physics, hit target, AI or saved data.
+/// Vanilla synchronizes a single rider and handles the player's dismount binding.
+pub fn register_content(mut builder: content.ContentPackBuilder) {
+    builder.add_entity("marrow_sit", "anchor", content.EntityDef {
+        id_hash: 0u64, name_off: 0u32, name_len: 0u32,
+        width: SIZE, height: SIZE, eye_height: 0.0f32, max_hp: 1.0f32,
+        move_speed: 0.0f32, attack_dmg: 0.0f32, armor: 0.0f32,
+        tracking_range: 10u16, update_interval: 3u8, spawn_group: content.SPAWN_MISC,
+        flags: content.ENT_NON_LIVING | content.ENT_NO_PHYSICS | content.ENT_NO_GRAVITY
+            | content.ENT_NO_FLUID_PUSH | content.ENT_INVULNERABLE | content.ENT_FIRE_IMMUNE,
+        model_id: 0u32,
+    })
+    let seat: [content.EntitySeat; 1] = [content.entity_seat(0.0f32, 0.0f32, 0.0f32)]
+    let _ = builder.set_entity_seats("marrow_sit", "anchor", seat, false)
+}

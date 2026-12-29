@@ -1,0 +1,119 @@
+namespace marrow_sit
+
+priv layer RejectMount: marrow.WorldWrite needs { marrow.WorldWrite } {
+    fn entity_mount(_rider: ai.EntityId, _vehicle: ai.EntityId, _seat: u32) -> bool { false }
+    ..
+}
+
+priv layer RejectDespawn: marrow.WorldWrite needs { marrow.WorldWrite } {
+    fn entity_despawn(_id: ai.EntityId) -> bool { false }
+    ..
+}
+
+priv layer RejectSpawn: marrow.WorldWrite needs { marrow.WorldWrite } {
+    fn spawn_entity(_def_id: u32, _dim: i32, _pos: marrow.Vec3d, _half_w: f32, _height: f32, _max_hp: f32) -> ai.EntityId {
+        ai.ENTITY_NULL
+    }
+    ..
+}
+
+// Simulate an accepted request whose queued operation is rejected at dispatch.
+priv layer LoseMount: marrow.WorldWrite needs { marrow.WorldWrite } {
+    fn entity_mount(_rider: ai.EntityId, _vehicle: ai.EntityId, _seat: u32) -> bool { true }
+    ..
+}
+
+test "failed writes pass the click through and reserve a site only until rollback succeeds" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    provide { marrow.SimHost(s), RejectSpawn } {
+        assert !on_block_interact()
+        assert !marrow.sim_event_cancelled(s)
+        assert marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_SERVER) == 0u64
+    }
+    provide { marrow.SimHost(s), RejectMount } {
+        assert !on_block_interact()
+        assert !marrow.sim_event_cancelled(s)
+        assert marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_SERVER) == 0u64
+    }
+    provide { marrow.SimHost(s), RejectMount, RejectDespawn } {
+        assert !on_block_interact()
+        assert !marrow.sim_event_cancelled(s)
+        assert on_server_tick() == 1u32
+    }
+    provide { marrow.SimHost(s) } {
+        let id: ai.EntityId = anchor_for_test()
+        assert marrow.WorldRead.entity_get(id).is_some()
+        assert !on_block_interact()
+        assert on_server_tick() == 0u32
+        assert marrow.WorldRead.entity_get(id).is_none()
+        assert on_block_interact()
+        on_player_leave()
+    }
+}
+
+test "a queued mount that never arrives releases the reservation and leaves the player alone" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    provide { marrow.SimHost(s), LoseMount } {
+        assert on_block_interact()
+    }
+    provide { marrow.SimHost(s) } {
+        let id: ai.EntityId = anchor_for_test()
+        assert on_server_tick() == 1u32
+        assert on_server_tick() == 1u32
+        assert on_server_tick() == 0u32
+        assert marrow.WorldRead.entity_get(id).is_none()
+        assert marrow.WorldRead.player_pos(41u32).z == origin().z
+        assert on_block_interact()
+        on_player_leave()
+    }
+}
+
+test "delayed spawns roll back if the simulator requires a live vehicle before mounting" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    marrow.sim_set_live_entities(s, true)
+    provide { marrow.SimHost(s) } {
+        assert !on_block_interact()
+        assert !marrow.sim_event_cancelled(s)
+        marrow.sim_advance_frame(s)
+        assert on_server_tick() == 0u32
+        assert marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_SERVER) == 0u64
+    }
+}
+
+test "repeated mount and invalidation cycles never retain a stale player claim" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    let seed: u32 = 235u32
+    provide { marrow.SimHost(s) } {
+        for round in 0u32..128u32 {
+            seed = seed.wrapping_mul(1664525u32).wrapping_add(1013904223u32)
+            let pid: u32 = 41u32 + (round & 1u32)
+            marrow.sim_set_event_context(s, click(pid))
+            marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 0i32, 2u32)
+            assert on_block_interact()
+            assert on_server_tick() == 1u32
+            let id: ai.EntityId = anchor_for_test()
+            let kind: u32 = seed >> 30u32
+            if kind == 0u32 {
+                assert marrow.WorldWrite.entity_dismount(marrow.player_entity(pid))
+            } else if kind == 1u32 {
+                on_player_leave()
+                on_player_leave()
+            } else if kind == 2u32 {
+                marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 0i32, 3u32)
+            } else {
+                assert marrow.WorldWrite.entity_despawn(id)
+            }
+            assert on_server_tick() == 0u32
+            assert marrow.WorldRead.entity_get(id).is_none()
+            assert marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_SERVER) == 0u64
+        }
+    }
+}

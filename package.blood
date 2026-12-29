@@ -1,0 +1,12 @@
+Package {
+    name: "marrow_sit"
+    caps: []
+    unloaded: ["marrow.blood"]
+    deps: [
+        Dep { name: "marrow", caps: [] },
+        Dep { name: "ai", caps: [] },
+        Dep { name: "content", caps: [] },
+        Dep { name: "prim", caps: [] },
+        Dep { name: "resource", caps: [] },
+    ]
+}

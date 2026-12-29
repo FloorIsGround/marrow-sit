@@ -1,0 +1,386 @@
+namespace marrow_sit
+
+priv fn build_pack() -> Vec<u8> {
+    let b: content.ContentPackBuilder = content.ContentPackBuilder.new()
+    register_content(mut b)
+    content.ContentPackBuilder.finish(move b)
+}
+
+test "anchor is not persistent, pushable, summonable or targetable and allows vanilla dismount" {
+    let pack: Vec<u8> = build_pack()
+    let .Some(def) = content.find_entity(pack.view_of(), prim.id_hash_full(ANCHOR_ID)) else {
+        assert false
+        return
+    }
+    let must: u32 = content.ENT_NON_LIVING | content.ENT_NO_PHYSICS | content.ENT_INVULNERABLE
+        | content.ENT_NO_GRAVITY | content.ENT_RIDEABLE | content.ENT_NO_FLUID_PUSH
+    let never: u32 = content.ENT_SAVEABLE | content.ENT_PERSISTENT | content.ENT_PUSHABLE
+        | content.ENT_SUMMONABLE | content.ENT_NO_SNEAK_DISMOUNT | content.ENT_MOB_RENDERER
+    assert (def.flags & must) == must
+    assert (def.flags & never) == 0u32
+    let .Ok { value: data } = content.ContentPackView.open(pack.view_of()) else {
+        assert false
+        return
+    }
+    let .Some(span) = data.entity_seats(pack.view_of(), 0u32) else {
+        assert false
+        return
+    }
+    assert span.seat_count == 1u32
+}
+
+priv fn origin() -> marrow.Vec3d {
+    marrow.Vec3d { x: 0.375f64, y: 64.0f64, z: -2.5f64 }
+}
+
+priv fn click(pid: u32) -> marrow.EventContext {
+    marrow.EventContext {
+        hook_id: 22u16, player_id: pid, dim: 0i32, x: 0i32, y: 64i32, z: 0i32,
+        block_hash: prim.id_hash_full("minecraft:oak_slab"), face: prim.FACE_UP,
+        ..marrow.event_context_empty()
+    }
+}
+
+priv fn awake() -> marrow.PlayerVitals {
+    marrow.PlayerVitals {
+        health: 20.0f32, max_health: 20.0f32, flags: marrow.PLAYER_FLAG_ON_GROUND,
+        game_mode: marrow.GAME_MODE_SURVIVAL, ..marrow.player_vitals_empty()
+    }
+}
+
+priv fn prepare(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    let full: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32]
+    let lower: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.5f32, 1.0f32]
+    marrow.sim_register_block_state(s, 1u32, "minecraft:stone", true, marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE, 1.5f32, full)
+    marrow.sim_register_block_state(s, 2u32, "minecraft:oak_slab[type=bottom,waterlogged=false]", true, marrow.BLOCK_KNOWN, 2.0f32, lower)
+    marrow.sim_register_block_state(s, 3u32, "minecraft:oak_slab[type=top]", false, marrow.BLOCK_KNOWN, 2.0f32, full)
+    marrow.sim_register_block_state(s, 4u32, "minecraft:oak_slab[type=double]", false, marrow.BLOCK_KNOWN, 2.0f32, full)
+    marrow.sim_register_block_state(s, 5u32, "minecraft:oak_stairs[facing=south,half=bottom,shape=straight]", true, marrow.BLOCK_KNOWN, 2.0f32, lower)
+    marrow.sim_register_block_state(s, 6u32, "minecraft:oak_stairs[facing=south,half=top,shape=straight]", false, marrow.BLOCK_KNOWN, 2.0f32, full)
+    marrow.sim_register_block_state(s, 7u32, "minecraft:red_bed[facing=north,occupied=false,part=head]", true, marrow.BLOCK_KNOWN, 0.2f32, lower)
+    marrow.sim_register_block_state(s, 8u32, "minecraft:red_bed[facing=north,occupied=false,part=foot]", false, marrow.BLOCK_KNOWN, 0.2f32, lower)
+    marrow.sim_register_block_state(s, 9u32, "demo:bench[type=bottom]", true, marrow.BLOCK_KNOWN, 2.0f32, lower)
+    marrow.sim_register_block_state(s, 10u32, "demo:tile_stairs[half=bottom]", true, marrow.BLOCK_KNOWN, 2.0f32, lower)
+    marrow.sim_register_block_state(s, 11u32, "minecraft:dirt_path", true, marrow.BLOCK_KNOWN, 0.6f32,
+        [0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.9375f32, 1.0f32])
+    marrow.sim_register_block_state(s, 12u32, "demo:fake_slab[type=bottom]", true, marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE, 1.5f32, full)
+    marrow.sim_register_block_state(s, 13u32, "demo:cedar[type=bottom]", true, marrow.BLOCK_KNOWN, 1.5f32, lower)
+    marrow.sim_set_block_class_name(s, 13u32, "example.CedarSlabBlock")
+    marrow.sim_set_content_pack(s, build_pack())
+    marrow.sim_register_def(s, content.TBL_ENTITY.to_u8(), prim.id_hash_full(ANCHOR_ID), 0u32)
+    marrow.sim_set_chunk_loaded(s, 0i32, 0i32, 0i32, true)
+    marrow.sim_set_chunk_loaded(s, 0i32, 0i32, -1i32, true)
+    for pid in 41u32..43u32 {
+        let _ = marrow.sim_add_player(s, pid, 0i32, origin())
+        marrow.sim_set_player_vitals(s, pid, .Some(awake()))
+        marrow.sim_set_player_may_interact(s, pid, 0i32, 0i32, 64i32, 0i32, true)
+    }
+    marrow.sim_set_event_context(s, click(41u32))
+    provide { marrow.SimHost(s) } {
+        marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 0i32, 2u32)
+        marrow.WorldWrite.set_block(0i32, 0i32, 63i32, -3i32, 1u32)
+    }
+}
+
+test "two players compete for one seat, dismount and reuse it" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    provide { marrow.SimHost(s) } {
+        assert on_server_tick() == 0u32
+        assert marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_SERVER) == 0u64
+        assert on_block_interact()
+        assert marrow.sim_event_cancelled(s)
+        assert !on_block_interact()
+        assert on_server_tick() == 1u32
+        marrow.sim_set_event_context(s, click(42u32))
+        assert !on_block_interact()
+        assert marrow.WorldWrite.entity_dismount(marrow.player_entity(41u32))
+        assert on_server_tick() == 0u32
+        assert marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_SERVER) == 0u64
+        assert on_block_interact()
+        assert on_server_tick() == 1u32
+        on_player_leave()
+        assert on_server_tick() == 0u32
+        on_shutdown()
+    }
+}
+
+test "an empty hand, upright top, legal pose and unprotected site are all necessary" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    let ev: marrow.EventContext = click(41u32)
+    provide { marrow.SimHost(s) } {
+        for face in 0u8..6u8 {
+            if face != prim.FACE_UP {
+                marrow.sim_set_event_context(s, marrow.EventContext { face: face, ..ev })
+                assert !on_block_interact()
+            }
+        }
+        marrow.sim_set_event_context(s, marrow.EventContext { hand: 1u8, ..ev })
+        assert !on_block_interact()
+        marrow.sim_set_event_context(s, marrow.EventContext { flags: 1u32, ..ev })
+        assert !on_block_interact()
+        marrow.sim_set_event_context(s, marrow.EventContext { item_hash: prim.id_hash_full("minecraft:stick"), ..ev })
+        assert !on_block_interact()
+        marrow.sim_set_event_context(s, ev)
+        let reject: [u32; 6] = [marrow.PLAYER_FLAG_FLYING, marrow.PLAYER_FLAG_SNEAKING, marrow.PLAYER_FLAG_SLEEPING,
+            marrow.PLAYER_FLAG_SWIMMING, marrow.PLAYER_FLAG_DEAD, marrow.PLAYER_FLAG_FALL_FLYING]
+        for i in 0u64..reject.len() {
+            marrow.sim_set_player_vitals(s, 41u32, .Some(marrow.PlayerVitals { flags: reject[i] | marrow.PLAYER_FLAG_ON_GROUND, ..awake() }))
+            assert !on_block_interact()
+        }
+        marrow.sim_set_player_vitals(s, 41u32, .Some(marrow.PlayerVitals { flags: 0u32, ..awake() }))
+        assert !on_block_interact()
+        marrow.sim_set_player_vitals(s, 41u32, .Some(marrow.PlayerVitals { game_mode: marrow.GAME_MODE_SPECTATOR, ..awake() }))
+        assert !on_block_interact()
+        marrow.sim_set_player_vitals(s, 41u32, .Some(marrow.PlayerVitals { vehicle: ai.EntityId { bits: 42u64 }, ..awake() }))
+        assert !on_block_interact()
+        marrow.sim_set_player_vitals(s, 41u32, .Some(awake()))
+        marrow.sim_set_player_may_interact(s, 41u32, 0i32, 0i32, 64i32, 0i32, false)
+        assert !on_block_interact()
+        marrow.sim_set_player_may_interact(s, 41u32, 0i32, 0i32, 64i32, 0i32, true)
+        marrow.WorldWrite.set_block(0i32, 0i32, 65i32, 0i32, 1u32)
+        assert !on_block_interact()
+        marrow.WorldWrite.set_block(0i32, 0i32, 65i32, 0i32, 0u32)
+        marrow.WorldWrite.set_block(0i32, 0i32, 65i32, -2i32, 1u32)
+        assert !on_block_interact()
+        marrow.WorldWrite.set_block(0i32, 0i32, 65i32, -2i32, 0u32)
+        assert !marrow.sim_event_cancelled(s)
+        assert marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_SERVER) == 0u64
+        assert on_block_interact()
+        on_player_leave()
+    }
+}
+
+test "mod tags, shape properties and the other bed half determine eligibility" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    let p: Site = Site { dim: 0i32, x: 0i32, y: 64i32, z: 0i32 }
+    provide { marrow.SimHost(s) } {
+        assert classify(p, 1u32, 0u64) == .None
+        assert classify(p, 2u32, 0u64) == .Some(.Slab)
+        assert classify(p, 3u32, 0u64) == .None
+        assert classify(p, 4u32, 0u64) == .None
+        assert classify(p, 5u32, 0u64) == .Some(.Stairs)
+        assert classify(p, 6u32, 0u64) == .None
+        assert classify(p, 7u32, 0u64) == .Some(.Bed)
+        assert classify(p, 8u32, 0u64) == .Some(.Bed)
+        marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 1i32, 8u32)
+        assert classify(p, 7u32, 0u64) == .None
+        marrow.WorldWrite.set_block(0i32, 0i32, 64i32, -1i32, 7u32)
+        assert classify(p, 8u32, 0u64) == .None
+        let bench: u64 = prim.id_hash_full("demo:bench")
+        assert classify(p, 9u32, bench) == .None
+        marrow.sim_add_tag(s, prim.id_hash_full("minecraft:slabs"), resource.key_from_bits(bench))
+        assert classify(p, 9u32, bench) == .Some(.Slab)
+        assert classify(p, 10u32, 0u64) == .Some(.Stairs)
+        assert classify(p, 13u32, 0u64) == .Some(.Slab)
+        assert !usable_shape(12u32)
+        assert usable_shape(13u32)
+        marrow.sim_set_chunk_loaded(s, 0i32, 0i32, -1i32, false)
+        assert classify(p, 8u32, 0u64) == .None
+    }
+}
+
+priv fn anchor_for_test() -> ai.EntityId needs { marrow.Core } {
+    let .Ready { lease } = marrow.state_try_claim_server<Occupancy>() else { return ai.ENTITY_NULL }
+    let anchor: ai.EntityId = lease.value.rides[0].anchor
+    marrow.state_release<Occupancy>(move lease)
+    anchor
+}
+
+priv fn move_player(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, pos: marrow.Vec3d, dim: i32) {
+    std.sync.Shared.with_mutex(s) { mut st =>
+        st.players[0].pos = pos
+        st.players[0].dim = dim
+    }
+}
+
+test "an exact dirt path exit survives, but an obstructed exit uses the slab instead" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    let start: marrow.Vec3d = marrow.Vec3d { y: 63.9375f64, ..origin() }
+    let seated: marrow.Vec3d = marrow.Vec3d { x: 0.5f64, y: 63.9f64, z: 0.5f64 }
+    move_player(s, start, 0i32)
+    provide { marrow.SimHost(s) } {
+        marrow.WorldWrite.set_block(0i32, 0i32, 63i32, -3i32, 11u32)
+        assert safe_stand(0i32, start)
+        for n in 0u64..2u64 {
+            assert on_block_interact()
+            let id: ai.EntityId = anchor_for_test()
+            assert on_server_tick() == 1u32
+            assert marrow.WorldRead.entity_get(id).is_some()
+            move_player(s, seated, 0i32)
+            if n == 1u64 {
+                marrow.WorldWrite.set_block(0i32, 0i32, 64i32, -3i32, 1u32)
+                assert !safe_stand(0i32, start)
+            }
+            assert marrow.WorldWrite.entity_dismount(marrow.player_entity(41u32))
+            assert on_server_tick() == 0u32
+            assert marrow.WorldRead.entity_get(id).is_none()
+            let pos = marrow.WorldRead.player_pos(41u32)
+            if n == 0u64 {
+                assert pos.x == start.x && pos.y == start.y && pos.z == start.z
+            } else {
+                assert pos.x == 0.5f64 && pos.y == 64.5f64 && pos.z == 0.5f64
+            }
+        }
+    }
+}
+
+test "passive replacements, overhead changes, death, dimension transfer and unload release the vehicle" {
+    for phase in 0u32..7u32 {
+        let s = marrow.sim_new()
+        prepare(s)
+        provide { marrow.SimHost(s) } {
+            assert on_block_interact()
+            assert on_server_tick() == 1u32
+            let id: ai.EntityId = anchor_for_test()
+            let at: marrow.Vec3d = marrow.Vec3d { x: 0.5f64, y: 63.9f64, z: 0.5f64 }
+            move_player(s, at, 0i32)
+            if phase == 0u32 {
+                marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 0i32, 0u32)
+            } else if phase == 1u32 {
+                marrow.WorldWrite.set_block(0i32, 0i32, 65i32, 0i32, 1u32)
+            } else if phase == 2u32 {
+                on_player_death(marrow.PlayerDeathEvent {
+                    player_id: 41u32, dim: 0i32, pos: at, damage_type_hash: 0u64,
+                    attacker: ai.ENTITY_NULL, direct: ai.ENTITY_NULL, is_direct: false,
+                    is_projectile: false, keep_inventory: false,
+                })
+            } else if phase == 3u32 {
+                move_player(s, at, 1i32)
+            } else if phase == 4u32 {
+                marrow.sim_set_event_context(s, marrow.EventContext { dim: 0i32, cx: 0i32, cz: 0i32, ..marrow.event_context_empty() })
+                on_chunk_unload()
+            } else if phase == 5u32 {
+                marrow.sim_set_chunk_loaded(s, 0i32, 0i32, 0i32, false)
+            } else {
+                marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 0i32, 1u32)
+                on_block_break_committed(marrow.BlockBreakCommittedEvent {
+                    dim: 0i32, x: 0i32, y: 64i32, z: 0i32, player_id: 42u32,
+                    state_id: 2u32, block_hash: click(41u32).block_hash,
+                    held_item_hash: 0u64, held_meta_id: 0u32, flags: 1u32,
+                })
+            }
+            assert on_server_tick() == 0u32
+            assert marrow.WorldRead.entity_get(id).is_none()
+            assert !marrow.WorldWrite.entity_dismount(marrow.player_entity(41u32))
+            let pos: marrow.Vec3d = marrow.WorldRead.player_pos(41u32)
+            if phase <= 1u32 || phase == 6u32 { assert pos.z == origin().z }
+            else { assert pos.z == at.z }
+            assert marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_SERVER) == 0u64
+        }
+        marrow.sim_close(move s)
+    }
+}
+
+test "an ordinary tagged mod block and a custom slab class both mount, but a disguised cube fails closed" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    let bench: u64 = prim.id_hash_full("demo:bench")
+    marrow.sim_add_tag(s, prim.id_hash_full("minecraft:slabs"), resource.key_from_bits(bench))
+    provide { marrow.SimHost(s) } {
+        marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 0i32, 12u32)
+        marrow.sim_set_event_context(s, marrow.EventContext { block_hash: prim.id_hash_full("demo:fake_slab"), ..click(41u32) })
+        assert !on_block_interact()
+        marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 0i32, 9u32)
+        marrow.sim_set_event_context(s, marrow.EventContext { block_hash: bench, ..click(41u32) })
+        assert on_block_interact()
+        assert on_server_tick() == 1u32
+        on_player_leave()
+        marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 0i32, 13u32)
+        marrow.sim_set_event_context(s, marrow.EventContext { block_hash: prim.id_hash_full("demo:cedar"), ..click(42u32) })
+        assert on_block_interact()
+        assert on_server_tick() == 1u32
+        on_player_leave()
+        assert on_server_tick() == 0u32
+    }
+}
+
+test "the server tracks independent seats and preserves the second rider when the first one breaks" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    provide { marrow.SimHost(s) } {
+        marrow.WorldWrite.set_block(0i32, 1i32, 64i32, 0i32, 2u32)
+        assert on_block_interact()
+        let first: ai.EntityId = anchor_for_test()
+        marrow.sim_set_event_context(s, marrow.EventContext { x: 1i32, ..click(41u32) })
+        marrow.sim_set_player_may_interact(s, 41u32, 0i32, 1i32, 64i32, 0i32, true)
+        assert !on_block_interact()
+        marrow.sim_set_event_context(s, marrow.EventContext { x: 1i32, ..click(42u32) })
+        marrow.sim_set_player_may_interact(s, 42u32, 0i32, 1i32, 64i32, 0i32, true)
+        assert on_block_interact()
+        assert on_server_tick() == 2u32
+        marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 0i32, 0u32)
+        assert on_server_tick() == 1u32
+        assert marrow.WorldRead.entity_get(first).is_none()
+        let second: ai.EntityId = anchor_for_test()
+        assert second != first && marrow.WorldRead.entity_get(second).is_some()
+        assert marrow.WorldWrite.entity_dismount(marrow.player_entity(42u32))
+        assert on_server_tick() == 0u32
+        assert marrow.WorldRead.entity_get(second).is_none()
+    }
+}
+
+test "hit coordinates, precise ray distance and both server config spellings constrain interaction" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    let hit = marrow.EventHit { hit_x: 0.5f32, hit_y: 0.5f32, hit_z: 0.5f32, inside: 0u8, valid: 1u8, pad: 0u16 }
+    provide { marrow.SimHost(s) } {
+        marrow.sim_set_event_hit(s, .Some(marrow.EventHit { hit_x: 1.01f32, ..hit }))
+        assert !on_block_interact()
+        marrow.sim_set_event_hit(s, .Some(marrow.EventHit { inside: 1u8, ..hit }))
+        assert !on_block_interact()
+        marrow.sim_set_event_hit(s, .Some(hit))
+        marrow.Save.cfg_set("blockReachDistance", "0")
+        assert !on_block_interact()
+        marrow.Save.cfg_set("block_reach_distance", "1000")
+        move_player(s, marrow.Vec3d { z: -4.9f64, ..origin() }, 0i32)
+        assert !on_block_interact()
+        move_player(s, origin(), 0i32)
+        assert on_block_interact()
+        on_player_leave()
+    }
+}
+
+test "a deliberate teleport beside the seat takes precedence over return to the origin" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    provide { marrow.SimHost(s) } {
+        assert on_block_interact()
+        assert on_server_tick() == 1u32
+        let seat: ai.EntityId = anchor_for_test()
+        let adjacent: marrow.Vec3d = marrow.Vec3d { x: 1.5f64, y: 64.0f64, z: 0.5f64 }
+        assert marrow.WorldWrite.player_teleport(41u32, 0i32, adjacent, 0.0f32, 0.0f32)
+        assert on_server_tick() == 0u32
+        assert marrow.WorldRead.entity_get(seat).is_none()
+        let end = marrow.WorldRead.player_pos(41u32)
+        assert end.x == adjacent.x && end.y == adjacent.y && end.z == adjacent.z
+    }
+}
+
+test "a sneak dismount can still return from a neighboring column chosen by Minecraft" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    provide { marrow.SimHost(s) } {
+        assert on_block_interact()
+        assert on_server_tick() == 1u32
+        let rider: ai.EntityId = marrow.player_entity(41u32)
+        assert marrow.WorldWrite.entity_dismount(rider)
+        move_player(s, marrow.Vec3d { x: 1.5f64, y: 64.0f64, z: 0.5f64 }, 0i32)
+        marrow.sim_set_rider_input(s, rider, marrow.RiderInput { sneak: true, ..marrow.rider_input_empty() })
+        assert on_server_tick() == 0u32
+        let at = marrow.WorldRead.player_pos(41u32)
+        assert at.x == origin().x && at.y == origin().y && at.z == origin().z
+    }
+}

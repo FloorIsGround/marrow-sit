@@ -1,0 +1,74 @@
+namespace marrow_sit
+
+// Test the player's feet and standing box, including neighboring columns at
+// block edges. A ray through the middle alone misses walls and partial floors.
+priv fn safe_stand(dim: i32, pos: marrow.Vec3d) -> bool needs { marrow.WorldRead } {
+    let r: f64 = 0.29999f64
+    if !(std.f64.abs(pos.x) <= 30_000_002.0f64 && std.f64.abs(pos.z) <= 30_000_002.0f64
+        && std.f64.abs(pos.y) <= 30_000_002.0f64) { return false }
+    let min_x: i32 = std.f64.floor(pos.x - r).to_i32()
+    let max_x: i32 = std.f64.floor(pos.x + r).to_i32()
+    let min_z: i32 = std.f64.floor(pos.z - r).to_i32()
+    let max_z: i32 = std.f64.floor(pos.z + r).to_i32()
+    let min_y: i32 = std.f64.floor(pos.y).to_i32() - 1i32
+    let max_y: i32 = std.f64.floor(pos.y + 1.79999f64).to_i32()
+    let support: bool = false
+    let boxes: [f32; 96] = [0.0f32; 96]
+    let x: i32 = min_x
+    while x <= max_x {
+        let z: i32 = min_z
+        while z <= max_z {
+            if !marrow.WorldRead.is_loaded(dim, x >> 4i32, z >> 4i32) { return false }
+            let y: i32 = min_y
+            while y <= max_y {
+                let state: u32 = marrow.WorldRead.get_block(dim, x, y, z)
+                if state != 0u32 {
+                    let .Some(f) = facts(state) else { return false }
+                    if (f.flags & marrow.BLOCK_FLUID_LAVA) != 0u32 { return false }
+                    if f.box_count == 0u32 && (f.flags & marrow.BLOCK_AIR) == 0u32 { return false }
+                    if f.box_count > 16u32 { return false }
+                    let n: u64 = f.box_count.to_u64() * 6u64
+                    if n > 0u64 && marrow.WorldRead.block_boxes(f.first_box, mut boxes[0u64..n]) != f.box_count {
+                        return false
+                    }
+                    let i: u64 = 0u64
+                    while i < n {
+                        if boxes[i].to_f64() + x.to_f64() < pos.x + r
+                            && boxes[i + 3u64].to_f64() + x.to_f64() > pos.x - r
+                            && boxes[i + 2u64].to_f64() + z.to_f64() < pos.z + r
+                            && boxes[i + 5u64].to_f64() + z.to_f64() > pos.z - r {
+                            let top: f64 = boxes[i + 4u64].to_f64() + y.to_f64()
+                            if top > pos.y + 0.00001f64 && boxes[i + 1u64].to_f64() + y.to_f64() < pos.y + 1.79999f64 {
+                                return false
+                            }
+                            if std.f64.abs(top - pos.y) < 0.00001f64 { support = true }
+                        }
+                        i += 6u64
+                    }
+                }
+                y += 1i32
+            }
+            z += 1i32
+        }
+        x += 1i32
+    }
+    support
+}
+
+priv fn find_exit(s: Ride) -> Option<marrow.Vec3d> needs { marrow.WorldRead } {
+    if safe_stand(s.site.dim, s.origin) { return .Some(s.origin) }
+    let h: f64 = match s.surface {
+        .Slab => 0.5f64,
+        .Stairs => 1.0f64,
+        .Bed => 0.5625f64,
+    }
+    let top: marrow.Vec3d = location(s.site, h)
+    if safe_stand(s.site.dim, top) { return .Some(top) }
+    let offsets: [(i32, i32); 5] = [(0i32, 0i32), (0i32, -1i32), (1i32, 0i32), (0i32, 1i32), (-1i32, 0i32)]
+    for i in 0u64..5u64 {
+        let p: Site = Site { x: s.site.x + offsets[i].0, z: s.site.z + offsets[i].1, ..s.site }
+        let adjacent: marrow.Vec3d = location(p, 0.0f64)
+        if safe_stand(p.dim, adjacent) { return .Some(adjacent) }
+    }
+    .None
+}

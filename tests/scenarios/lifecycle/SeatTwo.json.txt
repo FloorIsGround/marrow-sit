@@ -1,0 +1,26 @@
+{
+  "name": "SeatTwo",
+  "expect_shots": ["survival_rider.png", "mined.png", "after_death.png"],
+  "forbid_logs": ["TRAP_", "ENTITY_MOUNT_FAIL", "CMD_EXEC_FAIL", "QUARANTINE", "SVC_ERR_", "ENTITY_SPAWN_FAIL", "ENTITY_DESPAWN_FAIL", "BAD_REJOIN"],
+  "steps": [
+    {"type": "barrier", "name": "start"},
+    {"type": "barrier", "name": "floor"},
+    {"type": "look", "at": [0.5, 65, 0.5]},
+    {"type": "barrier", "name": "rider"},
+    {"type": "wait", "ms": 650},
+    {"type": "screenshot", "file": "survival_rider.png"},
+    {"type": "look", "at": [0.98, 64.3, 0.1]},
+    {"type": "wait", "ms": 750},
+    {"type": "click", "button": "left", "action": "tap", "hold_ticks": 2, "x": 400, "y": 225},
+    {"type": "wait", "ms": 1050},
+    {"type": "screenshot", "file": "mined.png"},
+    {"type": "barrier", "name": "broken"},
+    {"type": "barrier", "name": "death"},
+    {"type": "server_cmd", "text": "kill SeatOne", "wait_ms": 200, "expect_log": "Killed SeatOne", "timeout_ms": 10000},
+    {"type": "wait", "ms": 1100},
+    {"type": "server_cmd", "text": "execute unless entity @e[type=marrow_sit:anchor] run say SIT_DEATH_CLEAN_OK", "wait_ms": 100, "expect_log": "SIT_DEATH_CLEAN_OK", "timeout_ms": 10000},
+    {"type": "screenshot", "file": "after_death.png"},
+    {"type": "barrier", "name": "dead"},
+    {"type": "barrier", "name": "done"}
+  ]
+}

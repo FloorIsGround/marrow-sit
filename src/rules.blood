@@ -1,0 +1,63 @@
+namespace marrow_sit
+
+// The reference server uses an integer in [0, 1000]. Reject the whole value
+// on a malformed file instead of silently turning it into zero or unlimited.
+@budget(max_heap_allocs: 0)
+priv fn parse_reach(s: str) -> u32 {
+    if s.len() == 0u64 { return 4u32 }
+    let n: u32 = 0u32
+    for i in 0u64..s.len() {
+        let digit: u8 = s.byte(i)
+        if digit < '0' || digit > '9' { return 4u32 }
+        n = n * 10u32 + (digit - '0').to_u32()
+        if n > 1000u32 { return 4u32 }
+    }
+    n
+}
+
+@derive(Copy, Eq)
+priv struct Site {
+    priv dim: i32
+    priv x: i32
+    priv y: i32
+    priv z: i32
+}
+
+@derive(Copy, Eq)
+priv enum Surface {
+    Slab,
+    Stairs,
+    Bed,
+}
+
+@budget(max_heap_allocs: 0)
+priv fn valid_site(p: Site) -> bool {
+    p.x >= -30_000_000i32 && p.x < 30_000_000i32
+        && p.z >= -30_000_000i32 && p.z < 30_000_000i32
+        && p.y >= -30_000_000i32 && p.y < 30_000_000i32
+}
+
+@budget(max_heap_allocs: 0)
+priv fn in_column(v: f64, origin: i32, radius: u32) -> bool {
+    let delta: f64 = v - origin.to_f64()
+    delta >= -radius.to_f64() && delta < 1.0f64 + radius.to_f64()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn in_reach(site: Site, x: f64, y: f64, z: f64, reach: u32, shape: Surface) -> bool {
+    if !in_column(x, site.x, reach) || !in_column(z, site.z, reach) { return false }
+    let dy: f64 = y - site.y.to_f64()
+    if reach != 0u32 { return dy >= -reach.to_f64() && dy < 1.0f64 + reach.to_f64() }
+    let base: f64 = if shape == .Bed { 0.5625f64 } else { 0.5f64 }
+    std.f64.abs(dy - base) < 0.001f64 || (shape == .Stairs && std.f64.abs(dy - 1.0f64) < 0.001f64)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ends_with(a: [u8], suffix: [u8]) -> bool {
+    if a.len() < suffix.len() { return false }
+    let start: u64 = a.len() - suffix.len()
+    for i in 0u64..suffix.len() {
+        if a[start + i] != suffix[i] { return false }
+    }
+    true
+}

@@ -1,0 +1,57 @@
+namespace marrow_sit
+
+test "Forge reach config has a bounded decimal grammar and a safe default" {
+    assert parse_reach("0") == 0u32
+    assert parse_reach("1") == 1u32
+    assert parse_reach("1000") == 1000u32
+    assert parse_reach("1001") == 4u32
+    assert parse_reach("") == 4u32
+    assert parse_reach("-1") == 4u32
+    assert parse_reach("0.0") == 4u32
+    assert parse_reach("999999999999999999999999") == 4u32
+}
+
+test "reach counts floored block coordinates including negative and diagonal boundaries" {
+    let p: Site = Site { dim: -1i32, x: 0i32, y: 64i32, z: 0i32 }
+    assert in_reach(p, 0.5f64, 64.0f64, -4.0f64, 4u32, .Slab)
+    assert !in_reach(p, 0.5f64, 64.0f64, -4.01f64, 4u32, .Slab)
+    assert in_reach(p, 3.5f64, 64.0f64, 4.5f64, 4u32, .Stairs)
+    assert in_reach(p, 1.95f64, 65.99f64, 1.95f64, 1u32, .Slab)
+    assert !in_reach(p, 1.95f64, 66.0f64, 1.95f64, 1u32, .Slab)
+    assert !in_reach(p, 0.5f64, 62.99f64, -0.5f64, 1u32, .Slab)
+    assert !valid_site(Site { x: 30_000_000i32, ..p })
+    assert !valid_site(Site { z: -30_000_001i32, ..p })
+}
+
+test "zero means standing on this surface" {
+    let p: Site = Site { dim: 1i32, x: -1i32, y: -61i32, z: 0i32 }
+    assert in_reach(p, -0.5f64, -60.5f64, 0.5f64, 0u32, .Slab)
+    assert !in_reach(p, 0.0f64, -60.5f64, 0.5f64, 0u32, .Slab)
+    assert !in_reach(p, -0.5f64, -60.0f64, 0.5f64, 0u32, .Slab)
+    assert in_reach(p, -0.5f64, -60.5f64, 0.25f64, 0u32, .Stairs)
+    assert in_reach(p, -0.5f64, -60.0f64, 0.75f64, 0u32, .Stairs)
+    assert in_reach(p, -0.5f64, -60.4375f64, 0.5f64, 0u32, .Bed)
+    assert !in_reach(p, -0.5f64, -60.5f64, 0.5f64, 0u32, .Bed)
+}
+
+// Independent integer-coordinate oracle for the continuous interval test.
+priv fn close_block(v: f64, block: i32, radius: i32) -> bool {
+    let delta: i32 = std.f64.floor(v).to_i32() - block
+    delta >= -radius && delta <= radius
+}
+
+test "8192 randomized reach checks agree with the floored block-coordinate rule" {
+    let seed: u32 = 23972u32
+    for n in 0u32..8192u32 {
+        seed = seed.wrapping_mul(1664525u32).wrapping_add(1013904223u32)
+        let r: i32 = 1i32 + (seed % 1000u32).to_i32()
+        let x: i32 = if (n & 1u32) == 0u32 { -29998500i32 } else { 29998500i32 }
+        let site: Site = Site { x: x, y: -61i32, z: -x, dim: 0i32 }
+        let side: i32 = if (n & 2u32) == 0u32 { -r } else { r + 1i32 }
+        let px: f64 = (x + side).to_f64() + ((seed >> 8u32) % 17u32).to_f64() / 16.0f64 - 0.5f64
+        let py: f64 = site.y.to_f64() + ((seed >> 16u32) % 2001u32).to_f64() - 1000.0f64
+        let pz: f64 = site.z.to_f64() + (seed % 4001u32).to_f64() / 2.0f64 - 1000.0f64
+        let expected = close_block(px, site.x, r) && close_block(py, site.y, r) && close_block(pz, site.z, r)
+        assert in_reach(site, px, py, pz, r.to_u32(), .Slab) == expected
+    }
+}

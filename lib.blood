@@ -1,0 +1,231 @@
+namespace marrow_sit
+
+/// Called on both loader sides. This mod installs no client hooks.
+pub fn on_init() needs { marrow.Core } {
+    marrow.Core.log(.Info, "Sit initialized")
+}
+
+@derive(Copy)
+priv struct Ride {
+    priv site: Site
+    priv state: u32
+    priv surface: Surface
+    priv player: u32
+    priv anchor: ai.EntityId
+    priv origin: marrow.Vec3d
+    priv confirmed: bool
+    priv pending: u8
+    priv retiring: bool
+}
+
+priv struct Occupancy {
+    priv rides: Vec<Ride>
+}
+
+priv fn release(move lease: marrow.StateLease<Occupancy>) needs { marrow.Core } {
+    let idle: bool = lease.value.rides.len() == 0u64
+    marrow.state_release<Occupancy>(move lease)
+    if idle { marrow.state_drop_server<Occupancy>() }
+}
+
+priv fn can_sit(v: marrow.PlayerVitals) -> bool {
+    let exclude: u32 = marrow.PLAYER_FLAG_DEAD | marrow.PLAYER_FLAG_SLEEPING
+        | marrow.PLAYER_FLAG_SNEAKING | marrow.PLAYER_FLAG_FLYING
+        | marrow.PLAYER_FLAG_FALL_FLYING | marrow.PLAYER_FLAG_SWIMMING | marrow.PLAYER_FLAG_IN_LAVA
+    v.health > 0.0f32 && v.game_mode <= marrow.GAME_MODE_ADVENTURE && v.vehicle.bits == 0u64
+        && (v.flags & (exclude | marrow.PLAYER_FLAG_ON_GROUND)) == marrow.PLAYER_FLAG_ON_GROUND
+}
+
+priv fn sit(mut seats: Occupancy, p: Site, state: u32, surface: Surface, player: u32, at: marrow.Vec3d) -> bool
+    needs { marrow.Core, marrow.Data, marrow.WorldWrite } {
+    for i in 0u64..seats.rides.len() {
+        if seats.rides[i].site == p || seats.rides[i].player == player { return false }
+    }
+    let .Some(def) = marrow.Data.find_def_id(content.TBL_ENTITY.to_u8(), prim.id_hash_full(ANCHOR_ID)) else { return false }
+    // On 26.4.1 the player origin rides 0.6 blocks below this attachment.
+    let y: f64 = if surface == .Bed { 0.5625f64 } else { 0.5f64 }
+    let anchor: ai.EntityId = marrow.WorldWrite.spawn_entity(def, p.dim, location(p, y), SIZE * 0.5f32, SIZE, 1.0f32)
+    if anchor.bits == 0u64 { return false }
+    let attached: bool = marrow.WorldWrite.entity_mount(marrow.player_entity(player), anchor, 0u32)
+    if !attached && marrow.WorldWrite.entity_despawn(anchor) { return false }
+    // Hold the reservation across the asynchronous command drain. If the
+    // command ring filled just after spawn, retry deletion on the next tick.
+    seats.rides.push(Ride {
+        site: p, state: state, surface: surface, player: player, anchor: anchor, origin: at,
+        confirmed: false, pending: 2u8, retiring: !attached,
+    })
+    if attached { marrow.Core.cancel_event() }
+    attached
+}
+
+/// Only consume the interaction after both the spawn and mount were accepted.
+pub fn on_block_interact() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Data, marrow.Save } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    // EventContext bits 0 and 1 signal sneaking and offhand use.
+    if ev.player_id == 0u32 || ev.face != prim.FACE_UP || ev.hand != 0u8
+        || (ev.flags & 3u32) != 0u32 || ev.item_hash != 0u64 { return false }
+    let p: Site = Site { dim: ev.dim, x: ev.x, y: ev.y, z: ev.z }
+    if !valid_site(p) || !loaded(p) { return false }
+    let state: u32 = read_block(p)
+    let .Some(surface) = classify(p, state, ev.block_hash) else { return false }
+    let player: u32 = ev.player_id
+    let .Some(v) = marrow.WorldRead.player_vitals(player) else { return false }
+    if !can_sit(v) || !usable_shape(state) { return false }
+    let .Some(sample) = marrow.WorldRead.player_movement_sample(player) else { return false }
+    if sample.dim != p.dim { return false }
+    let pos: marrow.Vec3d = sample.pos
+    let reach: u32 = parse_reach(marrow.Save.cfg_get("block_reach_distance", marrow.Save.cfg_get("blockReachDistance", "4")))
+    if !in_reach(p, pos.x, pos.y, pos.z, reach, surface) || !overhead_clear(p)
+        || !marrow.WorldRead.player_may_interact(player, p.dim, p.x, p.y, p.z)
+        || !visible(player, pos, p, surface, v.game_mode == marrow.GAME_MODE_CREATIVE) { return false }
+    let .Some(lease) = marrow.state_claim_server<Occupancy>() { Occupancy { rides: Vec.new<Ride>() } } else { return false }
+    let l: marrow.StateLease<Occupancy> = move lease
+    let ok: bool = sit(mut l.value, p, state, surface, player, pos)
+    release(move l)
+    ok
+}
+
+// Do not pull a player back from an unrelated teleport, another mount or death.
+priv fn stand(s: Ride, still_riding: bool) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if !s.confirmed { return }
+    let .Some(v) = marrow.WorldRead.player_vitals(s.player) else { return }
+    if v.health <= 0.0f32 || (v.flags & (marrow.PLAYER_FLAG_DEAD | marrow.PLAYER_FLAG_SLEEPING)) != 0u32
+        || (!still_riding && v.vehicle.bits != 0u64) { return }
+    let .Some(now) = marrow.WorldRead.player_movement_sample(s.player) else { return }
+    if now.dim != s.site.dim { return }
+    let pos: marrow.Vec3d = now.pos
+    let center: marrow.Vec3d = location(s.site, 0.5f64)
+    if std.f64.abs(pos.x - center.x) > 1.25f64 || std.f64.abs(pos.z - center.z) > 1.25f64
+        || std.f64.abs(pos.y - center.y) > 1.5f64 { return }
+    // Vanilla may place a sneaking rider beside the seat. If a different
+    // action moved them into another column, keep that destination instead.
+    if !still_riding && (!in_column(pos.x, s.site.x, 0u32) || !in_column(pos.z, s.site.z, 0u32))
+        && (v.flags & marrow.PLAYER_FLAG_SNEAKING) == 0u32
+        && !marrow.WorldRead.rider_input(marrow.player_entity(s.player)).sneak { return }
+    let .Some(exit) = find_exit(s) else { return }
+    let _ = marrow.WorldWrite.player_teleport(s.player, s.site.dim, exit, now.yaw, now.pitch)
+}
+
+priv fn has_rider(s: Ride) -> bool needs { marrow.WorldRead } {
+    let riders: [ai.EntityId; 1] = [ai.ENTITY_NULL]
+    marrow.WorldRead.entity_passengers(s.anchor, mut riders) == 1u32 && riders[0] == marrow.player_entity(s.player)
+}
+
+priv fn remove_at(mut seats: Occupancy, i: u64, restore: bool, mounted: bool)
+    needs { marrow.WorldRead, marrow.WorldWrite } {
+    let s: Ride = seats.rides[i]
+    let removed: bool = marrow.WorldWrite.entity_despawn(s.anchor)
+    if !removed && (marrow.WorldRead.entity_get(s.anchor).is_some() || s.pending > 0u8) {
+        seats.rides[i].retiring = true
+        if s.pending > 0u8 { seats.rides[i].pending -= 1u8 }
+        return
+    }
+    if restore { stand(s, mounted) }
+    let _ = seats.rides.swap_remove(i) ?? s
+}
+
+// A player may sneak off a vanilla vehicle without a block or input callback.
+// Check only occupied sites. Passive replacement of an ordinary slab does
+// not always produce BlockBreakCommitted, so validate its state here as well.
+priv fn verify(mut seats: Occupancy, i: u64) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let s: Ride = seats.rides[i]
+    if s.retiring || !loaded(s.site) || marrow.WorldRead.player_dim(s.player) != s.site.dim {
+        remove_at(mut seats, i, false, false)
+        return
+    }
+    let mounted: bool = has_rider(s)
+    if mounted && !s.confirmed {
+        seats.rides[i].confirmed = true
+        seats.rides[i].pending = 0u8
+    }
+    if !mounted && s.pending > 0u8 {
+        seats.rides[i].pending -= 1u8
+        return
+    }
+    if !mounted || read_block(s.site) != s.state || !overhead_clear(s.site) {
+        remove_at(mut seats, i, true, mounted)
+        return
+    }
+    if s.surface == .Bed {
+        if other_half(s.site, s.state) is .Some(other) {
+            if !loaded(other) || !air(read_block(other)) { remove_at(mut seats, i, true, true) }
+        }
+    }
+}
+
+/// No world reads, time accumulation or allocations when no riders exist.
+pub fn on_server_tick() -> u32 needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Ready { lease } = marrow.state_try_claim_server<Occupancy>() else { return 0u32 }
+    let l: marrow.StateLease<Occupancy> = move lease
+    let i: u64 = l.value.rides.len()
+    while i > 0u64 {
+        i -= 1u64
+        verify(mut l.value, i)
+    }
+    let count: u32 = l.value.rides.len().to_u32()
+    release(move l)
+    count
+}
+
+priv fn retire_player(player: u32) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Ready { lease } = marrow.state_try_claim_server<Occupancy>() else { return }
+    let l: marrow.StateLease<Occupancy> = move lease
+    for i in 0u64..l.value.rides.len() {
+        if l.value.rides[i].player == player {
+            remove_at(mut l.value, i, false, false)
+            break
+        }
+    }
+    release(move l)
+}
+
+/// Disconnecting players must never be teleported into a closing connection.
+pub fn on_player_leave() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    retire_player(marrow.Core.event_context().player_id)
+}
+
+/// Do not run any position restoration during death or respawn.
+pub fn on_player_death(ev: marrow.PlayerDeathEvent) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    retire_player(ev.player_id)
+}
+
+/// Remove a seat only after the break has survived all cancellation checks.
+pub fn on_block_break_committed(ev: marrow.BlockBreakCommittedEvent) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Ready { lease } = marrow.state_try_claim_server<Occupancy>() else { return }
+    let l: marrow.StateLease<Occupancy> = move lease
+    let p: Site = Site { dim: ev.dim, x: ev.x, y: ev.y, z: ev.z }
+    for i in 0u64..l.value.rides.len() {
+        if l.value.rides[i].site == p {
+            let mounted: bool = has_rider(l.value.rides[i])
+            remove_at(mut l.value, i, true, mounted)
+            break
+        }
+    }
+    release(move l)
+}
+
+/// Release transient reservations without requesting a new chunk ticket.
+pub fn on_chunk_unload() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Ready { lease } = marrow.state_try_claim_server<Occupancy>() else { return }
+    let l: marrow.StateLease<Occupancy> = move lease
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    let i: u64 = l.value.rides.len()
+    while i > 0u64 {
+        i -= 1u64
+        let p: Site = l.value.rides[i].site
+        if ev.dim == p.dim && ev.cx == (p.x >> 4i32) && ev.cz == (p.z >> 4i32) {
+            remove_at(mut l.value, i, false, false)
+        }
+    }
+    release(move l)
+}
+
+/// A fresh world has fresh entity IDs. Old handles must never cross that boundary.
+pub fn on_world_load() needs { marrow.Core } {
+    marrow.state_drop_server<Occupancy>()
+}
+
+/// Non-saveable anchors disappear with the running world.
+pub fn on_shutdown() needs { marrow.Core } {
+    marrow.state_drop_server<Occupancy>()
+}

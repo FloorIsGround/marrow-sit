@@ -1,0 +1,9 @@
+.blood/
+.blood*
+build/
+target/
+*.mcnt
+*.clot
+*.marrow
+*.bmod
+*.log

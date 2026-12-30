@@ -8,6 +8,13 @@ One person can use a seat at a time. The block immediately above it must be air.
 
 When you use the dismount key, you return to your previous position if it still supports a standing player. Otherwise Sit tries the seat, the floor beneath it, then the four neighboring columns. If none is safe, it leaves the game's dismount in place. Breaking or replacing the block, blocking the seat or completing the bed also ends the ride.
 
+<!-- release-gallery -->
+![A player sitting on a spruce slab between two log armrests.](docs/media/bench.png)
+
+[Download 0.1.0](https://github.com/FloorIsGround/marrow-sit/releases/tag/v0.1.0) · Install on both client and server · [Release checks](release/README.md)
+
+<!-- /release-gallery -->
+
 ## Install
 
 Use a Marrow 0.3.25 SDK and runtime with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26). Supply the same mod to both sides of a multiplayer game. For a local build, run these commands from the checkout with the matching `marrow` and `blood` executables on your path and `MARROW_SDK` set to the SDK directory.

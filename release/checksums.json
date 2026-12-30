@@ -1,0 +1,15 @@
+{
+  "layers": [
+    {
+      "kind": "code",
+      "file": "marrow-sit-0.1.0.marrow",
+      "blake3": "5f1357d01c9a1e5f8b83413b47103b560d648a89f59c71f5fe93c5ec7702969f",
+      "size": 10788,
+      "entries": 10,
+      "sha256": "e5478eade12955113255199f6468e92cb123775af5edda5ad9c2f3bbc9905b94"
+    }
+  ],
+  "gameplay_sha256": {
+    "bench": "8b48026d786c508d7b57ac05292fc2d43178e64f0b57930d9bd4e4c9c82b4138"
+  }
+}

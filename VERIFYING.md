@@ -28,7 +28,7 @@ The two-tick grace period covers asynchronous spawn and mount delivery. A reject
 
 ## Coverage
 
-Use the suite names below to distinguish live Minecraft observations from modeled cases. All Minecraft checks use 26.4.1 with Marrow 0.3.25. The test identities and disposable worlds are generated for each run. No captured player, world or image data is distributed here.
+Use the suite names below to distinguish live Minecraft observations from modeled cases. All Minecraft checks use 26.4.1 with Marrow 0.3.25. The test identities and disposable worlds are generated for each run. Test saves and player data stay private. The public gallery uses a separate disposable game.
 
 | Case | What it checks |
 | --- | --- |

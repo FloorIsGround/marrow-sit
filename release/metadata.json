@@ -3,7 +3,7 @@
   "module": ".",
   "name": "Sit",
   "id": "marrow-sit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "side": "both",
   "install": "Install on both client and server",
   "sdk": "^0.3.25",

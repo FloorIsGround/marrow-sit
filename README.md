@@ -11,7 +11,7 @@ When you use the dismount key, you return to your previous position if it still 
 <!-- release-gallery -->
 ![A player sitting on a spruce slab between two log armrests.](docs/media/bench.png)
 
-[Download 0.1.0](https://github.com/FloorIsGround/marrow-sit/releases/tag/v0.1.0) · Install on both client and server · [Release checks](release/README.md)
+[Download 0.1.1](https://github.com/FloorIsGround/marrow-sit/releases/tag/v0.1.1) · Install on both client and server · [Release checks](release/README.md)
 
 <!-- /release-gallery -->
 

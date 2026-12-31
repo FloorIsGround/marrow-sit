@@ -1,5 +1,19 @@
 namespace marrow_sit
 
+// Zero-collision hazards and portals should not be chosen as dismount destinations,
+// whereas harmless pass-through decor (grass, flowers, torches, signs, plates, rails) is safe.
+priv fn hazard_passthrough(state: u32) -> bool needs { marrow.WorldRead } {
+    let buf: [u8; 256] = [0u8; 256]
+    let n: i64 = marrow.WorldRead.block_state_name(state, mut buf)
+    if n <= 0i64 || n > 256i64 { return false }
+    let name: str = std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    name.starts_with("minecraft:fire[") || name == "minecraft:fire" || name == "minecraft:soul_fire"
+        || name.starts_with("minecraft:nether_portal[") || name == "minecraft:end_portal"
+        || name == "minecraft:end_gateway" || name.starts_with("minecraft:sweet_berry_bush[")
+        || name == "minecraft:wither_rose" || name == "minecraft:powder_snow"
+        || name == "minecraft:cobweb" || name.starts_with("minecraft:bubble_column[")
+}
+
 // Test the player's feet and standing box, including neighboring columns at
 // block edges. A ray through the middle alone misses walls and partial floors.
 priv fn safe_stand(dim: i32, pos: marrow.Vec3d) -> bool needs { marrow.WorldRead } {
@@ -24,8 +38,16 @@ priv fn safe_stand(dim: i32, pos: marrow.Vec3d) -> bool needs { marrow.WorldRead
                 let state: u32 = marrow.WorldRead.get_block(dim, x, y, z)
                 if state != 0u32 {
                     let .Some(f) = facts(state) else { return false }
-                    if (f.flags & marrow.BLOCK_FLUID_LAVA) != 0u32 { return false }
-                    if f.box_count == 0u32 && (f.flags & marrow.BLOCK_AIR) == 0u32 { return false }
+                    let overlaps_body: bool = y.to_f64() + 1.0f64 > pos.y + 0.00001f64
+                    if overlaps_body {
+                        if (f.flags & marrow.BLOCK_FLUID_LAVA) != 0u32 { return false }
+                        if f.box_count == 0u32 && (f.flags & marrow.BLOCK_AIR) == 0u32 {
+                            if (f.flags & (marrow.BLOCK_FLUID_ANY | marrow.BLOCK_FLUID_WATER)) != 0u32
+                                || hazard_passthrough(state) {
+                                return false
+                            }
+                        }
+                    }
                     if f.box_count > 16u32 { return false }
                     let n: u64 = f.box_count.to_u64() * 6u64
                     if n > 0u64 && marrow.WorldRead.block_boxes(f.first_box, mut boxes[0u64..n]) != f.box_count {
@@ -61,6 +83,7 @@ priv fn find_exit(s: Ride) -> Option<marrow.Vec3d> needs { marrow.WorldRead } {
         .Slab => 0.5f64,
         .Stairs => 1.0f64,
         .Bed => 0.5625f64,
+        .Carpet => 0.0625f64,
     }
     let top: marrow.Vec3d = location(s.site, h)
     if safe_stand(s.site.dim, top) { return .Some(top) }

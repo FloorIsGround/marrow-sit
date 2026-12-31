@@ -158,30 +158,38 @@ test "mod tags, shape properties and the other bed half determine eligibility" {
     let s = marrow.sim_new()
     defer marrow.sim_close(move s)
     prepare(s)
+    let carpet_box: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0625f32, 1.0f32]
+    let tall_box: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.5f32, 1.0f32]
+    marrow.sim_register_block_state(s, 14u32, "minecraft:red_carpet", true, marrow.BLOCK_KNOWN, 0.1f32, carpet_box)
+    marrow.sim_register_block_state(s, 15u32, "demo:thick_carpet", true, marrow.BLOCK_KNOWN, 0.5f32, tall_box)
     let p: Site = Site { dim: 0i32, x: 0i32, y: 64i32, z: 0i32 }
     provide { marrow.SimHost(s) } {
-        assert classify(p, 1u32, 0u64) == .None
-        assert classify(p, 2u32, 0u64) == .Some(.Slab)
-        assert classify(p, 3u32, 0u64) == .None
-        assert classify(p, 4u32, 0u64) == .None
-        assert classify(p, 5u32, 0u64) == .Some(.Stairs)
-        assert classify(p, 6u32, 0u64) == .None
-        assert classify(p, 7u32, 0u64) == .Some(.Bed)
-        assert classify(p, 8u32, 0u64) == .Some(.Bed)
+        assert classify(p, 1u32, 0u64, false) == .None
+        assert classify(p, 2u32, 0u64, false) == .Some(.Slab)
+        assert classify(p, 3u32, 0u64, false) == .None
+        assert classify(p, 4u32, 0u64, false) == .None
+        assert classify(p, 5u32, 0u64, false) == .Some(.Stairs)
+        assert classify(p, 6u32, 0u64, false) == .None
+        assert classify(p, 7u32, 0u64, false) == .Some(.Bed)
+        assert classify(p, 8u32, 0u64, false) == .Some(.Bed)
+        assert classify(p, 14u32, 0u64, false) == .None
+        assert classify(p, 14u32, 0u64, true) == .Some(.Carpet)
+        assert usable_shape(14u32, .Carpet)
+        assert !usable_shape(15u32, .Carpet)
         marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 1i32, 8u32)
-        assert classify(p, 7u32, 0u64) == .None
+        assert classify(p, 7u32, 0u64, false) == .None
         marrow.WorldWrite.set_block(0i32, 0i32, 64i32, -1i32, 7u32)
-        assert classify(p, 8u32, 0u64) == .None
+        assert classify(p, 8u32, 0u64, false) == .None
         let bench: u64 = prim.id_hash_full("demo:bench")
-        assert classify(p, 9u32, bench) == .None
+        assert classify(p, 9u32, bench, false) == .None
         marrow.sim_add_tag(s, prim.id_hash_full("minecraft:slabs"), resource.key_from_bits(bench))
-        assert classify(p, 9u32, bench) == .Some(.Slab)
-        assert classify(p, 10u32, 0u64) == .Some(.Stairs)
-        assert classify(p, 13u32, 0u64) == .Some(.Slab)
-        assert !usable_shape(12u32)
-        assert usable_shape(13u32)
+        assert classify(p, 9u32, bench, false) == .Some(.Slab)
+        assert classify(p, 10u32, 0u64, false) == .Some(.Stairs)
+        assert classify(p, 13u32, 0u64, false) == .Some(.Slab)
+        assert !usable_shape(12u32, .Slab)
+        assert usable_shape(13u32, .Slab)
         marrow.sim_set_chunk_loaded(s, 0i32, 0i32, -1i32, false)
-        assert classify(p, 8u32, 0u64) == .None
+        assert classify(p, 8u32, 0u64, false) == .None
     }
 }
 
@@ -382,5 +390,58 @@ test "a sneak dismount can still return from a neighboring column chosen by Mine
         assert on_server_tick() == 0u32
         let at = marrow.WorldRead.player_pos(41u32)
         assert at.x == origin().x && at.y == origin().y && at.z == origin().z
+    }
+}
+
+test "safe_stand accepts grass and slabs over water while rejecting fire, cobweb and open fluids" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    let empty: [f32; 0] = []
+    marrow.sim_register_block_state(s, 20u32, "minecraft:short_grass", false, marrow.BLOCK_KNOWN, 0.0f32, empty)
+    marrow.sim_register_block_state(s, 21u32, "minecraft:torch", false, marrow.BLOCK_KNOWN, 0.0f32, empty)
+    marrow.sim_register_block_state(s, 22u32, "minecraft:water[level=0]", false, marrow.BLOCK_KNOWN | marrow.BLOCK_FLUID_WATER | marrow.BLOCK_FLUID_ANY, 100.0f32, empty)
+    marrow.sim_register_block_state(s, 23u32, "minecraft:lava[level=0]", false, marrow.BLOCK_KNOWN | marrow.BLOCK_FLUID_LAVA | marrow.BLOCK_FLUID_ANY, 100.0f32, empty)
+    marrow.sim_register_block_state(s, 24u32, "minecraft:fire[age=0]", false, marrow.BLOCK_KNOWN, 0.0f32, empty)
+    marrow.sim_register_block_state(s, 25u32, "minecraft:cobweb", false, marrow.BLOCK_KNOWN, 4.0f32, empty)
+    provide { marrow.SimHost(s) } {
+        // Standing in short grass with a torch at head height is safe.
+        marrow.WorldWrite.set_block(0i32, 0i32, 64i32, -3i32, 20u32)
+        marrow.WorldWrite.set_block(0i32, 0i32, 65i32, -3i32, 21u32)
+        assert safe_stand(0i32, origin())
+        // Fire, cobweb, open water or lava in the standing volume must be rejected.
+        for bad in [22u32, 23u32, 24u32, 25u32] {
+            marrow.WorldWrite.set_block(0i32, 0i32, 64i32, -3i32, bad)
+            assert !safe_stand(0i32, origin())
+        }
+        marrow.WorldWrite.set_block(0i32, 0i32, 64i32, -3i32, 0u32)
+        marrow.WorldWrite.set_block(0i32, 0i32, 65i32, -3i32, 0u32)
+        // Standing on a slab pier (y=64, top=64.5) over water or lava at y=63 is safe.
+        marrow.WorldWrite.set_block(0i32, 0i32, 63i32, 0i32, 22u32)
+        assert safe_stand(0i32, marrow.Vec3d { x: 0.5f64, y: 64.5f64, z: 0.5f64 })
+        marrow.WorldWrite.set_block(0i32, 0i32, 63i32, 0i32, 23u32)
+        assert safe_stand(0i32, marrow.Vec3d { x: 0.5f64, y: 64.5f64, z: 0.5f64 })
+    }
+}
+
+test "opt-in carpet sitting respects config default and mounts at carpet height" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    prepare(s)
+    let carpet_box: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0625f32, 1.0f32]
+    marrow.sim_register_block_state(s, 14u32, "minecraft:red_carpet", true, marrow.BLOCK_KNOWN, 0.1f32, carpet_box)
+    provide { marrow.SimHost(s) } {
+        marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 0i32, 14u32)
+        marrow.sim_set_event_context(s, marrow.EventContext { block_hash: prim.id_hash_full("minecraft:red_carpet"), ..click(41u32) })
+        // Off by default to match upstream Sit.
+        assert !on_block_interact()
+        marrow.Save.cfg_set("sit_on_carpets", "true")
+        assert on_block_interact()
+        assert on_server_tick() == 1u32
+        let id: ai.EntityId = anchor_for_test()
+        let .Some(ent) = marrow.WorldRead.entity_get(id) else { assert false; return }
+        assert std.f64.abs(ent.pos.y - 64.0625f64) < 0.001f64
+        assert marrow.WorldWrite.entity_dismount(marrow.player_entity(41u32))
+        assert on_server_tick() == 0u32
     }
 }

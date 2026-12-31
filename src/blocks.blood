@@ -57,13 +57,16 @@ priv fn other_half(p: Site, state: u32) -> Option<Site> needs { marrow.WorldRead
     .Some(partner)
 }
 
-priv fn classify(p: Site, state: u32, block: u64) -> Option<Surface>
+priv fn classify(p: Site, state: u32, block: u64, allow_carpets: bool) -> Option<Surface>
     needs { marrow.WorldRead, marrow.Data } {
     if prop(state, "type", "bottom") && family(state, block, "minecraft:slabs", "_slab", "SlabBlock") {
         return .Some(.Slab)
     }
     if prop(state, "half", "bottom") && family(state, block, "minecraft:stairs", "_stairs", "StairBlock") {
         return .Some(.Stairs)
+    }
+    if allow_carpets && family(state, block, "minecraft:wool_carpets", "_carpet", "CarpetBlock") {
+        return .Some(.Carpet)
     }
     if !prop(state, "occupied", "false") || !family(state, block, "minecraft:beds", "_bed", "BedBlock") {
         return .None
@@ -75,9 +78,23 @@ priv fn classify(p: Site, state: u32, block: u64) -> Option<Surface>
 
 // Ignore mislabeled cubes, placeholders without collision and lava-filled
 // modded blocks even if their state names look exactly like vanilla seats.
-priv fn usable_shape(state: u32) -> bool needs { marrow.WorldRead } {
+priv fn usable_shape(state: u32, surface: Surface) -> bool needs { marrow.WorldRead } {
     let .Some(f) = facts(state) else { return false }
-    f.box_count > 0u32 && (f.flags & (marrow.BLOCK_FULL_CUBE | marrow.BLOCK_FLUID_LAVA)) == 0u32
+    if f.box_count == 0u32 || (f.flags & (marrow.BLOCK_FULL_CUBE | marrow.BLOCK_FLUID_LAVA)) != 0u32 {
+        return false
+    }
+    if surface == .Carpet {
+        if f.box_count > 16u32 { return false }
+        let boxes: [f32; 96] = [0.0f32; 96]
+        let n: u64 = f.box_count.to_u64() * 6u64
+        if marrow.WorldRead.block_boxes(f.first_box, mut boxes[0u64..n]) != f.box_count { return false }
+        let i: u64 = 0u64
+        while i < n {
+            if boxes[i + 4u64] > 0.125f32 { return false }
+            i += 6u64
+        }
+    }
+    true
 }
 
 priv fn overhead_clear(p: Site) -> bool needs { marrow.WorldRead } {
@@ -99,7 +116,7 @@ priv fn visible(player: u32, pos: marrow.Vec3d, p: Site, shape: Surface, creativ
     if hit.inside != 0u8 || hit.valid == 0u8
         || !(hit.hit_x >= 0.0f32 && hit.hit_x <= 1.0f32 && hit.hit_z >= 0.0f32 && hit.hit_z <= 1.0f32
             && hit.hit_y >= 0.0f32 && hit.hit_y <= 1.0f32) { return false }
-    let height: f64 = if shape == .Bed { 0.5625f64 } else if shape == .Stairs && hit.hit_y > 0.75f32 { 1.0f64 } else { 0.5f64 }
+    let height: f64 = if shape == .Stairs && hit.hit_y > 0.75f32 { 1.0f64 } else { surface_height(shape) }
     let from: marrow.Vec3d = marrow.Vec3d {
         y: pos.y + (marrow.WorldRead.player_eye_height(player) ?? 1.62f32).to_f64(), ..pos
     }
@@ -111,7 +128,7 @@ priv fn visible(player: u32, pos: marrow.Vec3d, p: Site, shape: Surface, creativ
     let dist: f64 = std.f64.sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z)
     let limit: f64 = marrow.WorldRead.entity_attr_value(marrow.player_entity(player),
         prim.id_hash_full("minecraft:block_interaction_range")) ?? (if creative { 5.0f64 } else { 4.5f64 })
-    if !(dist > 0.0f64 && dist <= limit + 0.01f64 && dist <= 64.0f64 && delta.y < 0.0f64) { return false }
+    if !(dist > 0.0f64 && dist <= limit + 0.5f64 && dist <= 64.0f64 && delta.y < 0.0f64) { return false }
     let .Some(first) = marrow.WorldRead.raycast(p.dim, from, delta, (dist + 0.02f64).to_f32()) else { return false }
     first.x == p.x && first.y == p.y && first.z == p.z && first.face == prim.FACE_UP
 }

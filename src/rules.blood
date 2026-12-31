@@ -15,6 +15,27 @@ priv fn parse_reach(s: str) -> u32 {
     n
 }
 
+@budget(max_heap_allocs: 0)
+priv fn parse_bool(s: str) -> bool {
+    prim.ascii_eq_ignore_case(s, "true") || s == "1" || prim.ascii_eq_ignore_case(s, "yes")
+}
+
+/// Exposes Sit's server settings to Marrow's built-in configuration screen.
+pub fn config_schema() -> content.CfgSchema {
+    let s = content.CfgSchema.for_mod("marrow-sit")
+    let reach = content.CfgField.int("block_reach_distance", 0, 1000, 4)
+    reach.scope = .Server
+    reach.label = "Block reach distance"
+    reach.comment = "Maximum per-axis block distance from a seat (0 requires standing on it)."
+    s.add(move reach)
+    let carpets = content.CfgField.flag("sit_on_carpets", false)
+    carpets.scope = .Server
+    carpets.label = "Sit on carpets"
+    carpets.comment = "Allow sitting on floor carpets with an empty hand (off by default to match upstream Sit)."
+    s.add(move carpets)
+    s
+}
+
 @derive(Copy, Eq)
 priv struct Site {
     priv dim: i32
@@ -28,6 +49,17 @@ priv enum Surface {
     Slab,
     Stairs,
     Bed,
+    Carpet,
+}
+
+@budget(max_heap_allocs: 0)
+priv fn surface_height(shape: Surface) -> f64 {
+    match shape {
+        .Slab => 0.5f64,
+        .Stairs => 0.5f64,
+        .Bed => 0.5625f64,
+        .Carpet => 0.0625f64,
+    }
 }
 
 @budget(max_heap_allocs: 0)
@@ -48,7 +80,7 @@ priv fn in_reach(site: Site, x: f64, y: f64, z: f64, reach: u32, shape: Surface)
     if !in_column(x, site.x, reach) || !in_column(z, site.z, reach) { return false }
     let dy: f64 = y - site.y.to_f64()
     if reach != 0u32 { return dy >= -reach.to_f64() && dy < 1.0f64 + reach.to_f64() }
-    let base: f64 = if shape == .Bed { 0.5625f64 } else { 0.5f64 }
+    let base: f64 = surface_height(shape)
     std.f64.abs(dy - base) < 0.001f64 || (shape == .Stairs && std.f64.abs(dy - 1.0f64) < 0.001f64)
 }
 

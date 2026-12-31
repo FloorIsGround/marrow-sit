@@ -1,8 +1,8 @@
 Mod {
     id: "marrow-sit"
     name: "Sit (Unofficial Marrow Port)"
-    version: "0.1.0"
-    description: "Sit on the top of a lower slab, upright stair or single bed half with an empty hand. Sneak to stand up."
+    version: "0.1.1"
+    description: "Sit on the top of a lower slab, upright stair, single bed half, or optional carpet with an empty hand. Sneak to stand up."
     authors: ["Marrow Sit contributors", "bl4ckscor3 (original Sit)"]
     license: "MIT"
     repo: "https://github.com/FloorIsGround/marrow-sit"
@@ -10,6 +10,7 @@ Mod {
     namespaces: ["marrow_sit"]
     sdk: "^0.3.25"
     mc: ["26.4.1"]
+    has_config_screen: true
     caps: [.WorldRead, .WorldWrite, .Save]
     hooks: [
         .Init, .Shutdown, .WorldLoad, .BlockInteract, .BlockBreakCommitted,

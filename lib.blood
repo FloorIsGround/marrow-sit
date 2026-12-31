@@ -43,7 +43,7 @@ priv fn sit(mut seats: Occupancy, p: Site, state: u32, surface: Surface, player:
     }
     let .Some(def) = marrow.Data.find_def_id(content.TBL_ENTITY.to_u8(), prim.id_hash_full(ANCHOR_ID)) else { return false }
     // On 26.4.1 the player origin rides 0.6 blocks below this attachment.
-    let y: f64 = if surface == .Bed { 0.5625f64 } else { 0.5f64 }
+    let y: f64 = surface_height(surface)
     let anchor: ai.EntityId = marrow.WorldWrite.spawn_entity(def, p.dim, location(p, y), SIZE * 0.5f32, SIZE, 1.0f32)
     if anchor.bits == 0u64 { return false }
     let attached: bool = marrow.WorldWrite.entity_mount(marrow.player_entity(player), anchor, 0u32)
@@ -67,10 +67,11 @@ pub fn on_block_interact() -> bool needs { marrow.Core, marrow.WorldRead, marrow
     let p: Site = Site { dim: ev.dim, x: ev.x, y: ev.y, z: ev.z }
     if !valid_site(p) || !loaded(p) { return false }
     let state: u32 = read_block(p)
-    let .Some(surface) = classify(p, state, ev.block_hash) else { return false }
+    let allow_carpets: bool = parse_bool(marrow.Save.cfg_get("sit_on_carpets", "false"))
+    let .Some(surface) = classify(p, state, ev.block_hash, allow_carpets) else { return false }
     let player: u32 = ev.player_id
     let .Some(v) = marrow.WorldRead.player_vitals(player) else { return false }
-    if !can_sit(v) || !usable_shape(state) { return false }
+    if !can_sit(v) || !usable_shape(state, surface) { return false }
     let .Some(sample) = marrow.WorldRead.player_movement_sample(player) else { return false }
     if sample.dim != p.dim { return false }
     let pos: marrow.Vec3d = sample.pos
